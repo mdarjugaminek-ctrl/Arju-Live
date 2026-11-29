@@ -1,0 +1,776 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules", "functions"]
+}import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  images: {
+    unoptimized: true,
+  },
+};
+
+export default nextConfig;export default {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+};{
+  "compilerOptions": {
+    "module": "commonjs",
+    "noImplicitReturns": true,
+    "outDir": "lib",
+    "sourceMap": true,
+    "strict": true,
+    "target": "es2022",
+    "esModuleInterop": true
+  },
+  "compileOnSave": true,
+  "include": ["src"]
+}@tailwind base;
+@tailwind components;
+@tailwind utilities;
+@import '@livekit/components-styles';
+
+html,
+body {
+  background-color: #070709;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}import type { Metadata } from 'next';
+import './globals.css';
+import { I18nProvider } from '@/lib/i18n';
+
+export const metadata: Metadata = {
+  title: 'ARJU LIVE — Connect • Chat • Go Live',
+  description: 'Social Live Streaming, Voice Rooms, Video Matching & Messaging',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className="dark">
+      <body className="bg-arju-black text-arju-text antialiased">
+        <I18nProvider>{children}</I18nProvider>
+      </body>
+    </html>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebase';
+
+export function AuthGuard({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        router.replace('/auth');
+        return;
+      }
+      const snap = await getDoc(doc(db, 'users', user.uid));
+      if (snap.exists() && snap.data()?.status !== 'active') {
+        await signOut(auth);
+        router.replace('/auth');
+        return;
+      }
+      setReady(true);
+    });
+  }, [router]);
+
+  if (!ready) {
+    return (
+      <div className="min-h-screen bg-arju-black text-white flex items-center justify-center text-sm">
+        Loading ARJU LIVE...
+      </div>
+    );
+  }
+  return <>{children}</>;
+}'use client';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { collection, addDoc, onSnapshot, query, where, orderBy } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebase';
+import { BottomNav } from '@/components/BottomNav';
+import type { LiveRoomDoc } from '@/types/arju';
+import { Video, Eye, Plus } from 'lucide-react';
+
+export default function LiveDirectoryPage() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const [rooms, setRooms] = useState<LiveRoomDoc[]>([]);
+  const [showCreate, setShowCreate] = useState(params.get('create') === '1');
+  const [title, setTitle] = useState('');
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    return onSnapshot(
+      query(collection(db, 'live_rooms'), where('status', '==', 'live'), orderBy('viewerCount', 'desc')),
+      (snap) => setRooms(snap.docs.map((d) => ({ id: d.id, ...d.data() } as LiveRoomDoc)))
+    );
+  }, []);
+
+  async function startLive(e: React.FormEvent) {
+    e.preventDefault();
+    if (!auth.currentUser || !title.trim()) return;
+    setStarting(true);
+    try {
+      await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const roomName = `live_${auth.currentUser.uid}_${Date.now()}`;
+      const docRef = await addDoc(collection(db, 'live_rooms'), {
+        hostUid: auth.currentUser.uid,
+        hostUsername: auth.currentUser.displayName || 'Host',
+        hostAvatar: auth.currentUser.photoURL || '',
+        title: title.trim(),
+        coverURL: auth.currentUser.photoURL || '',
+        livekitRoomName: roomName,
+        status: 'live',
+        viewerCount: 0,
+        guestUids: [],
+        createdAt: Date.now(),
+      });
+      router.push(`/live/${docRef.id}`);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white p-4 pb-24 max-w-md mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-extrabold flex items-center gap-2">
+          <Video className="text-arju-red" size={20} /> Live Streams
+        </h1>
+        <button
+          onClick={() => setShowCreate((v) => !v)}
+          className="px-3.5 py-2 rounded-xl bg-arju-red text-xs font-bold flex items-center gap-1"
+        >
+          <Plus size={14} /> Go Live
+        </button>
+      </div>
+
+      {showCreate && (
+        <form onSubmit={startLive} className="p-4 rounded-2xl bg-arju-surface border border-arju-border space-y-3">
+          <input
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Enter live stream title..."
+            className="w-full px-3.5 py-2.5 rounded-xl bg-arju-card border border-arju-border text-sm outline-none"
+          />
+          <button
+            disabled={starting}
+            className="w-full py-3 rounded-xl bg-gradient-to-r from-arju-red to-arju-green font-bold text-sm"
+          >
+            {starting ? 'Starting Camera...' : 'Start Live Now'}
+          </button>
+        </form>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        {rooms.map((r) => (
+          <Link
+            key={r.id}
+            href={`/live/${r.id}`}
+            className="relative rounded-3xl overflow-hidden bg-arju-surface border border-arju-border aspect-[3/4]"
+          >
+            <img src={r.coverURL || r.hostAvatar} alt={r.title} className="w-full h-full object-cover" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent" />
+            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-arju-red text-[10px] font-bold">
+              LIVE
+            </span>
+            <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/65 text-[10px] flex items-center gap-1">
+              <Eye size={10} className="text-arju-green" /> {r.viewerCount}
+            </span>
+            <div className="absolute bottom-2.5 inset-x-2.5">
+              <p className="text-xs font-bold truncate">{r.title}</p>
+              <p className="text-[10px] text-arju-muted truncate">{r.hostUsername}</p>
+            </div>
+          </Link>
+        ))}
+      </div>
+      <BottomNav />
+    </div>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { collection, addDoc, onSnapshot, query, where, orderBy } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebase';
+import { BottomNav } from '@/components/BottomNav';
+import type { VoiceRoomDoc, VoiceSeat } from '@/types/arju';
+import { Mic, Plus, Users } from 'lucide-react';
+
+export default function VoiceDirectoryPage() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const [rooms, setRooms] = useState<VoiceRoomDoc[]>([]);
+  const [showCreate, setShowCreate] = useState(params.get('create') === '1');
+  const [title, setTitle] = useState('');
+
+  useEffect(() => {
+    return onSnapshot(
+      query(collection(db, 'voice_rooms'), where('status', '==', 'live'), orderBy('participantCount', 'desc')),
+      (snap) => setRooms(snap.docs.map((d) => ({ id: d.id, ...d.data() } as VoiceRoomDoc)))
+    );
+  }, []);
+
+  async function createRoom(e: React.FormEvent) {
+    e.preventDefault();
+    if (!auth.currentUser || !title.trim()) return;
+    await navigator.mediaDevices.getUserMedia({ audio: true });
+    const seats: VoiceSeat[] = Array.from({ length: 8 }, (_, idx) =>
+      idx === 0
+        ? {
+            seatIndex: 0,
+            uid: auth.currentUser!.uid,
+            username: auth.currentUser!.displayName || 'Host',
+            avatar: auth.currentUser!.photoURL || '',
+            isMuted: false,
+            isLocked: false,
+            role: 'host',
+          }
+        : { seatIndex: idx, uid: null, isMuted: false, isLocked: false, role: 'speaker' }
+    );
+
+    const docRef = await addDoc(collection(db, 'voice_rooms'), {
+      hostUid: auth.currentUser.uid,
+      hostUsername: auth.currentUser.displayName || 'Host',
+      hostAvatar: auth.currentUser.photoURL || '',
+      title: title.trim(),
+      coverURL: auth.currentUser.photoURL || '',
+      livekitRoomName: `voice_${auth.currentUser.uid}_${Date.now()}`,
+      status: 'live',
+      participantCount: 1,
+      seats,
+      speakerRequests: [],
+      coHostUids: [],
+      createdAt: Date.now(),
+    });
+    router.push(`/voice/${docRef.id}`);
+  }
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white p-4 pb-24 max-w-md mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-extrabold flex items-center gap-2">
+          <Mic className="text-arju-green" size={20} /> Voice Rooms
+        </h1>
+        <button
+          onClick={() => setShowCreate((v) => !v)}
+          className="px-3.5 py-2 rounded-xl bg-arju-green text-arju-black text-xs font-bold flex items-center gap-1"
+        >
+          <Plus size={14} /> Create Room
+        </button>
+      </div>
+
+      {showCreate && (
+        <form onSubmit={createRoom} className="p-4 rounded-2xl bg-arju-surface border border-arju-border space-y-3">
+          <input
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Voice room topic..."
+            className="w-full px-3.5 py-2.5 rounded-xl bg-arju-card border border-arju-border text-sm outline-none"
+          />
+          <button className="w-full py-3 rounded-xl bg-arju-green text-arju-black font-bold text-sm">
+            Launch Voice Room
+          </button>
+        </form>
+      )}
+
+      <div className="space-y-2.5">
+        {rooms.map((vr) => (
+          <Link
+            key={vr.id}
+            href={`/voice/${vr.id}`}
+            className="flex items-center gap-3 p-3.5 rounded-2xl bg-arju-surface border border-arju-border hover:border-arju-green"
+          >
+            <img src={vr.hostAvatar} alt="" className="w-12 h-12 rounded-2xl object-cover" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold truncate">{vr.title}</p>
+              <p className="text-xs text-arju-muted">Host: {vr.hostUsername}</p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-arju-green/15 text-arju-green text-xs font-bold flex items-center gap-1">
+              <Users size={12} /> {vr.participantCount}
+            </span>
+          </Link>
+        ))}
+      </div>
+      <BottomNav />
+    </div>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  collection, onSnapshot, query, where, doc, setDoc, getDocs, limit,
+} from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from '@/lib/firebase';
+import { BottomNav } from '@/components/BottomNav';
+import type { UserDoc } from '@/types/arju';
+import { UserPlus, Check, X, MessageCircle, Search } from 'lucide-react';
+
+export default function MessagesAndFriendsPage() {
+  const router = useRouter();
+  const [tab, setTab] = useState<'chats' | 'requests' | 'friends' | 'search'>('chats');
+  const [chats, setChats] = useState<Array<Record<string, unknown>>>([]);
+  const [requests, setRequests] = useState<Array<Record<string, unknown>>>([]);
+  const [friends, setFriends] = useState<Array<Record<string, unknown>>>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [foundUsers, setFoundUsers] = useState<UserDoc[]>([]);
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    const u1 = onSnapshot(
+      query(collection(db, 'conversations'), where('participantUids', 'array-contains', uid)),
+      (s) => setChats(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+    const u2 = onSnapshot(
+      query(collection(db, 'friend_requests'), where('toUid', '==', uid), where('status', '==', 'pending')),
+      (s) => setRequests(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+    const u3 = onSnapshot(
+      query(collection(db, 'friends'), where('uids', 'array-contains', uid)),
+      (s) => setFriends(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+    return () => { u1(); u2(); u3(); };
+  }, []);
+
+  async function runSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const snap = await getDocs(query(collection(db, 'users'), limit(40)));
+    const q = searchTerm.trim().toLowerCase();
+    setFoundUsers(
+      snap.docs
+        .map((d) => d.data() as UserDoc)
+        .filter((u) => u.uid !== auth.currentUser?.uid && (u.username.toLowerCase().includes(q) || u.arjuId.toLowerCase().includes(q)))
+    );
+  }
+
+  async function openDirectChat(otherUid: string) {
+    const myUid = auth.currentUser?.uid;
+    if (!myUid) return;
+    const pairId = [myUid, otherUid].sort().join('_');
+    await setDoc(doc(db, 'conversations', pairId), {
+      participantUids: [myUid, otherUid],
+      updatedAt: Date.now(),
+    }, { merge: true });
+    router.push(`/messages/${pairId}`);
+  }
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white p-4 pb-24 max-w-md mx-auto space-y-4">
+      <h1 className="text-lg font-extrabold">Messages & Friends</h1>
+
+      <div className="grid grid-cols-4 gap-1.5 bg-arju-surface p-1 rounded-2xl border border-arju-border text-xs font-bold">
+        {(['chats', 'requests', 'friends', 'search'] as const).map((k) => (
+          <button
+            key={k}
+            onClick={() => setTab(k)}
+            className={`py-2 rounded-xl capitalize ${tab === k ? 'bg-arju-red text-white' : 'text-arju-muted'}`}
+          >
+            {k}{k === 'requests' && requests.length ? ` (${requests.length})` : ''}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'chats' && (
+        <div className="space-y-2">
+          {chats.length === 0 && <p className="text-xs text-arju-muted">No conversations yet.</p>}
+          {chats.map((c) => (
+            <Link
+              key={String(c.id)}
+              href={`/messages/${String(c.id)}`}
+              className="flex items-center justify-between p-3.5 rounded-2xl bg-arju-surface border border-arju-border"
+            >
+              <span className="text-sm font-semibold">Chat #{String(c.id).slice(0, 10)}</span>
+              <MessageCircle size={16} className="text-arju-green" />
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {tab === 'requests' && (
+        <div className="space-y-2">
+          {requests.map((r) => (
+            <div key={String(r.id)} className="flex items-center justify-between p-3 rounded-2xl bg-arju-surface border border-arju-border">
+              <div className="flex items-center gap-2.5">
+                <img src={String(r.fromAvatar || '')} alt="" className="w-10 h-10 rounded-full object-cover" />
+                <span className="text-sm font-bold">{String(r.fromUsername)}</span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => httpsCallable(functions, 'respondFriendRequest')({ requestId: r.id, action: 'accept' })}
+                  className="p-2 rounded-xl bg-arju-green text-arju-black"
+                >
+                  <Check size={16} />
+                </button>
+                <button
+                  onClick={() => httpsCallable(functions, 'respondFriendRequest')({ requestId: r.id, action: 'reject' })}
+                  className="p-2 rounded-xl bg-arju-red text-white"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'friends' && (
+        <div className="space-y-2">
+          {friends.map((f) => {
+            const otherUid = ((f.uids as string[]) || []).find((x) => x !== auth.currentUser?.uid) || '';
+            return (
+              <div key={String(f.id)} className="flex items-center justify-between p-3 rounded-2xl bg-arju-surface border border-arju-border">
+                <Link href={`/profile/${otherUid}`} className="text-sm font-semibold">User {otherUid.slice(0, 8)}</Link>
+                <button onClick={() => openDirectChat(otherUid)} className="px-3 py-1.5 rounded-xl bg-arju-green text-arju-black text-xs font-bold">
+                  Message
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'search' && (
+        <div className="space-y-3">
+          <form onSubmit={runSearch} className="flex gap-2">
+            <input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Username or ARJU-ID..."
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-arju-surface border border-arju-border text-sm outline-none"
+            />
+            <button className="px-4 rounded-xl bg-arju-green text-arju-black font-bold"><Search size={16} /></button>
+          </form>
+          {foundUsers.map((u) => (
+            <div key={u.uid} className="flex items-center justify-between p-3 rounded-2xl bg-arju-surface border border-arju-border">
+              <Link href={`/profile/${u.uid}`} className="flex items-center gap-2.5">
+                <img src={u.photoURL} alt="" className="w-10 h-10 rounded-full object-cover" />
+                <div>
+                  <p className="text-sm font-bold">{u.username}</p>
+                  <p className="text-[10px] text-arju-muted">{u.arjuId}</p>
+                </div>
+              </Link>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => httpsCallable(functions, 'sendFriendRequest')({ toUid: u.uid })}
+                  className="p-2 rounded-xl bg-arju-card border border-arju-green text-arju-green"
+                >
+                  <UserPlus size={16} />
+                </button>
+                <button onClick={() => openDirectChat(u.uid)} className="p-2 rounded-xl bg-arju-red">
+                  <MessageCircle size={16} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <BottomNav />
+    </div>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { doc, onSnapshot, setDoc, deleteDoc, getDoc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from '@/lib/firebase';
+import { BottomNav } from '@/components/BottomNav';
+import type { UserDoc } from '@/types/arju';
+import { Settings, MessageCircle, UserPlus, ShieldAlert } from 'lucide-react';
+
+export default function ProfilePage() {
+  const params = useParams<{ uid: string }>();
+  const router = useRouter();
+  const targetUid = params.uid === 'me' ? auth.currentUser?.uid || '' : params.uid;
+  const [user, setUser] = useState<UserDoc | null>(null);
+  const [following, setFollowing] = useState(false);
+
+  useEffect(() => {
+    if (!targetUid) return;
+    const unsub = onSnapshot(doc(db, 'users', targetUid), (s) => {
+      if (s.exists()) setUser(s.data() as UserDoc);
+    });
+    if (auth.currentUser && auth.currentUser.uid !== targetUid) {
+      getDoc(doc(db, 'followers', `${auth.currentUser.uid}_${targetUid}`)).then((s) => setFollowing(s.exists()));
+    }
+    return () => unsub();
+  }, [targetUid]);
+
+  if (!user) return <div className="min-h-screen bg-arju-black text-white p-6">Loading profile...</div>;
+
+  const isMe = auth.currentUser?.uid === targetUid;
+
+  async function toggleFollow() {
+    if (!auth.currentUser) return;
+    const ref = doc(db, 'followers', `${auth.currentUser.uid}_${targetUid}`);
+    if (following) {
+      await deleteDoc(ref);
+      setFollowing(false);
+    } else {
+      await setDoc(ref, { followerUid: auth.currentUser.uid, targetUid, createdAt: Date.now() });
+      setFollowing(true);
+    }
+  }
+
+  async function startChat() {
+    if (!auth.currentUser) return;
+    const pairId = [auth.currentUser.uid, targetUid].sort().join('_');
+    await setDoc(doc(db, 'conversations', pairId), { participantUids: [auth.currentUser.uid, targetUid], updatedAt: Date.now() }, { merge: true });
+    router.push(`/messages/${pairId}`);
+  }
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white pb-24 max-w-md mx-auto">
+      <div className="h-32 bg-gradient-to-r from-arju-red/40 to-arju-green/30 relative">
+        {isMe && (
+          <Link href="/settings" className="absolute top-4 right-4 p-2 rounded-xl bg-black/60 border border-arju-border">
+            <Settings size={18} />
+          </Link>
+        )}
+      </div>
+
+      <div className="px-4 -mt-12 space-y-4">
+        <div className="flex items-end justify-between">
+          <img src={user.photoURL} alt={user.username} className="w-24 h-24 rounded-3xl border-4 border-arju-black object-cover" />
+          <span className="px-3 py-1 rounded-full bg-arju-surface border border-arju-border text-xs font-mono text-arju-green">
+            {user.arjuId}
+          </span>
+        </div>
+
+        <div>
+          <h1 className="text-xl font-extrabold">{user.displayName}</h1>
+          <p className="text-xs text-arju-muted">@{user.username}</p>
+          <p className="text-sm mt-2">{user.bio}</p>
+        </div>
+
+        <div className="grid grid-cols-4 gap-2 text-center bg-arju-surface border border-arju-border rounded-2xl p-3">
+          <div><p className="font-extrabold">{user.followersCount}</p><p className="text-[10px] text-arju-muted">Followers</p></div>
+          <div><p className="font-extrabold">{user.followingCount}</p><p className="text-[10px] text-arju-muted">Following</p></div>
+          <div><p className="font-extrabold">{user.friendsCount}</p><p className="text-[10px] text-arju-muted">Friends</p></div>
+          <div><p className="font-extrabold text-arju-green">{user.giftsReceivedCoins}</p><p className="text-[10px] text-arju-muted">Gift Coins</p></div>
+        </div>
+
+        {!isMe && (
+          <div className="flex gap-2">
+            <button onClick={toggleFollow} className="flex-1 py-3 rounded-2xl bg-arju-red font-bold text-xs">
+              {following ? 'Unfollow' : 'Follow'}
+            </button>
+            <button onClick={startChat} className="flex-1 py-3 rounded-2xl bg-arju-green text-arju-black font-bold text-xs flex items-center justify-center gap-1">
+              <MessageCircle size={14} /> Message
+            </button>
+            <button
+              onClick={() => httpsCallable(functions, 'sendFriendRequest')({ toUid: targetUid })}
+              className="p-3 rounded-2xl bg-arju-surface border border-arju-border"
+            >
+              <UserPlus size={16} />
+            </button>
+            <button
+              onClick={async () => {
+                if (!auth.currentUser) return;
+                await updateDoc(doc(db, 'users', auth.currentUser.uid), { blockedUids: arrayUnion(targetUid) });
+                router.replace('/home');
+              }}
+              className="p-3 rounded-2xl bg-arju-surface border border-arju-red text-arju-red"
+              title="Block user"
+            >
+              <ShieldAlert size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+      <BottomNav />
+    </div>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import { collection, onSnapshot, query, where, orderBy, updateDoc, doc, arrayUnion } from 'firebase/firestore';
+import { getToken } from 'firebase/messaging';
+import { auth, db, getClientMessaging } from '@/lib/firebase';
+import { BottomNav } from '@/components/BottomNav';
+import { Bell } from 'lucide-react';
+
+export default function NotificationsPage() {
+  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+
+    // Register Web/Device FCM token
+    getClientMessaging().then(async (messaging) => {
+      if (!messaging || !process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY) return;
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        const fcmToken = await getToken(messaging, { vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY });
+        if (fcmToken) await updateDoc(doc(db, 'users', uid), { fcmTokens: arrayUnion(fcmToken) });
+      }
+    }).catch(() => {});
+
+    return onSnapshot(
+      query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc')),
+      (s) => setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+    );
+  }, []);
+
+  const unread = items.filter((i) => !i.read).length;
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white p-4 pb-24 max-w-md mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-extrabold flex items-center gap-2">
+          <Bell className="text-arju-red" size={20} /> Notifications
+        </h1>
+        <span className="px-2.5 py-1 rounded-full bg-arju-red text-xs font-bold">{unread} Unread</span>
+      </div>
+
+      <div className="space-y-2">
+        {items.map((n) => (
+          <button
+            key={String(n.id)}
+            onClick={() => updateDoc(doc(db, 'notifications', String(n.id)), { read: true })}
+            className={`w-full text-left p-3.5 rounded-2xl border ${
+              n.read ? 'bg-arju-surface border-arju-border' : 'bg-arju-card border-arju-green'
+            }`}
+          >
+            <p className="text-xs font-bold text-arju-green">{String(n.title)}</p>
+            <p className="text-xs mt-1">{String(n.body)}</p>
+          </button>
+        ))}
+      </div>
+      <BottomNav />
+    </div>
+  );
+}'use client';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { signOut } from 'firebase/auth';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from '@/lib/firebase';
+import { useI18n } from '@/lib/i18n';
+import { BottomNav } from '@/components/BottomNav';
+
+export default function SettingsPage() {
+  const router = useRouter();
+  const { lang, setLang, t } = useI18n();
+  const [displayName, setDisplayName] = useState('');
+  const [bio, setBio] = useState('');
+  const [showOnline, setShowOnline] = useState(true);
+  const [saved, setSaved] = useState('');
+
+  useEffect(() => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    getDoc(doc(db, 'users', uid)).then((s) => {
+      if (s.exists()) {
+        const d = s.data();
+        setDisplayName(d.displayName || '');
+        setBio(d.bio || '');
+        setShowOnline(d.privacy?.showOnlineStatus ?? true);
+      }
+    });
+  }, []);
+
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!auth.currentUser) return;
+    await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+      displayName,
+      bio,
+      'privacy.showOnlineStatus': showOnline,
+    });
+    setSaved('Profile & privacy updated.');
+  }
+
+  async function handleDelete() {
+    if (!confirm('Permanently delete your ARJU LIVE account?')) return;
+    await httpsCallable(functions, 'deleteMyAccount')();
+    router.replace('/auth');
+  }
+
+  return (
+    <div className="min-h-screen bg-arju-black text-white p-4 pb-24 max-w-md mx-auto space-y-5">
+      <h1 className="text-lg font-extrabold">{t('settings')}</h1>
+
+      <div className="p-4 rounded-2xl bg-arju-surface border border-arju-border flex items-center justify-between">
+        <span className="text-sm font-semibold">Language / ভাষা</span>
+        <div className="flex gap-2">
+          <button onClick={() => setLang('en')} className={`px-3 py-1 rounded-lg text-xs font-bold ${lang === 'en' ? 'bg-arju-green text-arju-black' : 'bg-arju-card'}`}>
+            English
+          </button>
+          <button onClick={() => setLang('bn')} className={`px-3 py-1 rounded-lg text-xs font-bold ${lang === 'bn' ? 'bg-arju-green text-arju-black' : 'bg-arju-card'}`}>
+            বাংলা
+          </button>
+        </div>
+      </div>
+
+      <form onSubmit={saveProfile} className="p-4 rounded-2xl bg-arju-surface border border-arju-border space-y-3">
+        <input
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          placeholder="Display Name"
+          className="w-full px-3.5 py-2.5 rounded-xl bg-arju-card border border-arju-border text-sm"
+        />
+        <textarea
+          value={bio}
+          onChange={(e) => setBio(e.target.value)}
+          placeholder="Bio"
+          className="w-full px-3.5 py-2.5 rounded-xl bg-arju-card border border-arju-border text-sm"
+        />
+        <label className="flex items-center justify-between text-xs">
+          <span>Show Online Status</span>
+          <input type="checkbox" checked={showOnline} onChange={(e) => setShowOnline(e.target.checked)} />
+        </label>
+        <button className="w-full py-3 rounded-xl bg-arju-green text-arju-black font-bold text-sm">Save Changes</button>
+        {saved && <p className="text-xs text-arju-green">{saved}</p>}
+      </form>
+
+      <div className="p-4 rounded-2xl bg-arju-surface border border-arju-border text-xs text-arju-muted space-y-1">
+        <p className="font-bold text-white">Safety, Terms & Privacy</p>
+        <p>18+ community guidelines apply. Harassment, spam, scams, impersonation, and unauthorized recording result in immediate ban.</p>
+      </div>
+
+      <button
+        onClick={async () => { await signOut(auth); router.replace('/auth'); }}
+        className="w-full py-3.5 rounded-2xl bg-arju-card border border-arju-border font-bold text-sm"
+      >
+        {t('logout')}
+      </button>
+
+      <button onClick={handleDelete} className="w-full py-3.5 rounded-2xl bg-arju-red font-bold text-sm">
+        {t('deleteAccount')}
+      </button>
+      <BottomNav />
+    </div>
+  );
+}Compress-Archive -Path .\arju-live\* -DestinationPath .\arju-live.zip -Force
+zip -r arju-live.zip arju-live/ -x "*/node_modules/*" "*/.next/*"
